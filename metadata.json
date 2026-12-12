@@ -1,0 +1,6 @@
+{
+  "name": "Drop",
+  "description": "Creator drop scheduler, cross-platform update hub, fan hype board, and audience polling platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

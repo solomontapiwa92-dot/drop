@@ -1,0 +1,453 @@
+{
+  "entities": {
+    "Creator": {
+      "title": "Creator",
+      "description": "Public creator profile with username, bio, and registered content platforms.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 60000
+        },
+        "platforms": {
+          "type": "array",
+          "description": "Registered social/content platforms with handles and profile URLs (max 19)."
+        },
+        "platformIds": {
+          "type": "array",
+          "description": "List of registered platform identifiers (max 19)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "displayName",
+        "bio",
+        "avatarUrl",
+        "platforms",
+        "platformIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique username-to-uid lookup record for public creator URLs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "Drop": {
+      "title": "Drop",
+      "description": "Scheduled or released creator content drop across a registered platform.",
+      "type": "object",
+      "properties": {
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "creatorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "creatorAvatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "platformId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["video", "livestream", "podcast", "short", "article", "track"]
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "scheduledAtMs": {
+          "type": "integer"
+        },
+        "rescheduled": {
+          "type": "boolean",
+          "description": "True if the creator edited and changed the drop's scheduled release time."
+        },
+        "expectedDurationMinutes": {
+          "type": "integer",
+          "description": "Expected duration in minutes (1 to 2880) before grace period."
+        },
+        "directUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "hypeCount": {
+          "type": "integer"
+        },
+        "notifyCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "creatorId",
+        "creatorUsername",
+        "creatorDisplayName",
+        "creatorAvatarUrl",
+        "title",
+        "description",
+        "platformId",
+        "contentType",
+        "category",
+        "scheduledAtMs",
+        "directUrl",
+        "hypeCount",
+        "notifyCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DropHype": {
+      "title": "DropHype",
+      "description": "Fan hype record linking one user to one drop.",
+      "type": "object",
+      "properties": {
+        "dropId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dropId", "userId", "creatorId", "createdAt"]
+    },
+    "DropNotification": {
+      "title": "DropNotification",
+      "description": "Fan reminder subscription for an upcoming drop.",
+      "type": "object",
+      "properties": {
+        "dropId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "preNotifiedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the 5-minute heads-up notification was sent before release."
+        },
+        "notifiedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the drop came out and the final notification was sent."
+        },
+        "clickedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the fan clicked Watch or Join on the released drop reminder."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dropId", "userId", "creatorId", "createdAt"]
+    },
+    "CreatorFollow": {
+      "title": "CreatorFollow",
+      "description": "Fan follow relationship linking one user to one creator.",
+      "type": "object",
+      "properties": {
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastSeenAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the fan last checked this creator's updates."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["creatorId", "userId", "createdAt"]
+    },
+    "Poll": {
+      "title": "Poll",
+      "description": "Creator fan poll where audience votes on upcoming content.",
+      "type": "object",
+      "properties": {
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "creatorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "creatorAvatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "question": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "options": {
+          "type": "array",
+          "description": "2 to 6 immutable poll option objects with id and label."
+        },
+        "voteCounts": {
+          "type": "object",
+          "description": "Map of optionId to integer vote tally."
+        },
+        "totalVotes": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed"]
+        },
+        "closesAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "creatorId",
+        "creatorUsername",
+        "creatorDisplayName",
+        "creatorAvatarUrl",
+        "question",
+        "options",
+        "voteCounts",
+        "totalVotes",
+        "status",
+        "closesAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single fan vote on a creator poll.",
+      "type": "object",
+      "properties": {
+        "pollId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "optionId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pollId", "userId", "optionId", "createdAt"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Private user search history and personalization preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recentSearches": {
+          "type": "array",
+          "description": "Up to 20 recent search queries for personalized Discover."
+        },
+        "preferredPlatforms": {
+          "type": "array",
+          "description": "Up to 19 platforms the user engages with."
+        },
+        "preferredCategories": {
+          "type": "array",
+          "description": "Up to 12 categories the user searches."
+        },
+        "browserPushEnabled": {
+          "type": "boolean"
+        },
+        "remindersLastSeenAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the user last opened the Reminders page."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "recentSearches",
+        "preferredPlatforms",
+        "preferredCategories",
+        "browserPushEnabled",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/creators/{creatorId}": {
+      "schema": { "$ref": "#/entities/Creator" },
+      "description": "Public creator profiles indexed by UID."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique creator username reservation mapping to UID."
+    },
+    "/drops/{dropId}": {
+      "schema": { "$ref": "#/entities/Drop" },
+      "description": "Scheduled and live content drops."
+    },
+    "/dropHypes/{hypeId}": {
+      "schema": { "$ref": "#/entities/DropHype" },
+      "description": "Atomic fan hype records keyed as {dropId}_{userId}."
+    },
+    "/dropNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/DropNotification" },
+      "description": "Atomic fan drop reminder records keyed as {dropId}_{userId}."
+    },
+    "/creatorFollows/{followId}": {
+      "schema": { "$ref": "#/entities/CreatorFollow" },
+      "description": "Fan follow records keyed as {creatorId}_{userId}."
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/Poll" },
+      "description": "Creator fan polls with live option tallies."
+    },
+    "/pollVotes/{voteId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Atomic fan poll votes keyed as {pollId}_{userId}."
+    },
+    "/userPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "Private user search history and notification preferences."
+    }
+  }
+}

@@ -1,0 +1,706 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Primitives & Helpers
+    // ---------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'solomontapiwa92@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 30 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isAllowedPlatform(platformId) {
+      return platformId is string && platformId.size() >= 1 && platformId.size() <= 32 && platformId in [
+        'youtube', 'twitch', 'tiktok', 'instagram', 'x', 'spotify',
+        'apple_podcasts', 'substack', 'patreon', 'kick', 'discord',
+        'soundcloud', 'vimeo', 'threads', 'linkedin', 'bluesky', 'onlyfans', 'snapchat', 'facebook'
+      ];
+    }
+
+    function isAllowedContentType(ct) {
+      return ct is string && ct in ['video', 'livestream', 'podcast', 'short', 'article', 'track'];
+    }
+
+    function isEndedLivestream(data) {
+      return data.contentType == 'livestream'
+        && (
+          ('expectedDurationMinutes' in data && data.expectedDurationMinutes is int && request.time.toMillis() > data.scheduledAtMs + (data.expectedDurationMinutes + 10) * 60 * 1000)
+          || (!('expectedDurationMinutes' in data) && request.time.toMillis() > data.scheduledAtMs + 70 * 60 * 1000)
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidCreator(data, creatorId) {
+      return data.keys().hasAll([
+        'uid', 'username', 'displayName', 'bio', 'avatarUrl',
+        'platforms', 'platformIds', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'username', 'displayName', 'bio', 'avatarUrl',
+        'platforms', 'platformIds', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == creatorId
+      && (data.uid == request.auth.uid || isAdmin())
+      && isValidUsername(data.username)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+      && data.bio is string && data.bio.size() <= 280
+      && data.avatarUrl is string
+      && data.avatarUrl.size() <= 60000
+      && (
+        data.avatarUrl == ''
+        || (data.avatarUrl.size() >= 8 && data.avatarUrl[0:8] == 'https://')
+        || (data.avatarUrl.size() >= 7 && data.avatarUrl[0:7] == 'http://')
+        || (data.avatarUrl.size() >= 8 && data.avatarUrl[0:8] == '/images/')
+        || (data.avatarUrl.size() >= 11 && data.avatarUrl[0:11] == 'data:image/')
+      )
+      && data.platformIds is list && data.platformIds.size() >= 1 && data.platformIds.size() <= 19
+      && data.platformIds[0] is string
+      && data.platformIds.hasOnly([
+        'youtube', 'twitch', 'tiktok', 'instagram', 'x', 'spotify',
+        'apple_podcasts', 'substack', 'patreon', 'kick', 'discord',
+        'soundcloud', 'vimeo', 'threads', 'linkedin', 'bluesky', 'onlyfans', 'snapchat', 'facebook'
+      ])
+      && data.platforms is list && data.platforms.size() >= 1 && data.platforms.size() <= 19
+      && data.platforms[0] is map
+      && data.platforms[0].keys().hasAll(['platformId', 'handle', 'url'])
+      && data.platforms[0].keys().hasOnly(['platformId', 'handle', 'url'])
+      && isAllowedPlatform(data.platforms[0].platformId)
+      && data.platforms[0].handle is string && data.platforms[0].handle.size() >= 1 && data.platforms[0].handle.size() <= 80
+      && data.platforms[0].url is string && data.platforms[0].url.size() <= 300
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data, username) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+      && isValidId(data.uid)
+      && (data.uid == request.auth.uid || isAdmin())
+      && isValidUsername(data.username)
+      && data.username == username
+      && data.createdAt is timestamp;
+    }
+
+    function isValidDrop(data) {
+      return data.keys().hasAll([
+        'creatorId', 'creatorUsername', 'creatorDisplayName', 'creatorAvatarUrl',
+        'title', 'description', 'platformId', 'contentType', 'category',
+        'scheduledAtMs', 'directUrl', 'hypeCount', 'notifyCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'creatorId', 'creatorUsername', 'creatorDisplayName', 'creatorAvatarUrl',
+        'title', 'description', 'platformId', 'contentType', 'category',
+        'scheduledAtMs', 'rescheduled', 'expectedDurationMinutes', 'directUrl', 'hypeCount', 'notifyCount',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.creatorId)
+      && isValidUsername(data.creatorUsername)
+      && data.creatorDisplayName is string && data.creatorDisplayName.size() >= 1 && data.creatorDisplayName.size() <= 60
+      && data.creatorAvatarUrl is string && data.creatorAvatarUrl.size() <= 500
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.description is string && data.description.size() <= 400
+      && isAllowedPlatform(data.platformId)
+      && isAllowedContentType(data.contentType)
+      && data.category is string && data.category.size() >= 2 && data.category.size() <= 40
+      && data.scheduledAtMs is int && data.scheduledAtMs > 0
+      && (!('rescheduled' in data) || data.rescheduled is bool)
+      && (!('expectedDurationMinutes' in data) || (data.expectedDurationMinutes is int && data.expectedDurationMinutes >= 1 && data.expectedDurationMinutes <= 2880))
+      && data.directUrl is string && data.directUrl.size() <= 300
+      && data.hypeCount is int && data.hypeCount >= 0
+      && data.notifyCount is int && data.notifyCount >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isOwnedCompositeId(docId) {
+      return docId.size() > request.auth.uid.size() + 1
+        && docId[docId.size() - request.auth.uid.size() - 1 : docId.size()] == ('_' + request.auth.uid);
+    }
+
+    function isValidDropHype(data, hypeId) {
+      return data.keys().hasAll(['dropId', 'userId', 'creatorId', 'createdAt'])
+      && data.keys().hasOnly(['dropId', 'userId', 'creatorId', 'createdAt'])
+      && isValidId(data.dropId)
+      && isValidId(data.userId)
+      && isValidId(data.creatorId)
+      && data.userId == request.auth.uid
+      && hypeId == (data.dropId + '_' + request.auth.uid)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidDropNotification(data, notifId) {
+      return data.keys().hasAll(['dropId', 'userId', 'creatorId', 'createdAt'])
+      && data.keys().hasOnly([
+        'dropId', 'userId', 'creatorId',
+        'preNotifiedAtMs', 'notifiedAtMs', 'clickedAtMs', 'createdAt'
+      ])
+      && isValidId(data.dropId)
+      && isValidId(data.userId)
+      && isValidId(data.creatorId)
+      && data.userId == request.auth.uid
+      && notifId == (data.dropId + '_' + request.auth.uid)
+      && (!('preNotifiedAtMs' in data) || (data.preNotifiedAtMs is int && data.preNotifiedAtMs >= 0))
+      && (!('notifiedAtMs' in data) || (data.notifiedAtMs is int && data.notifiedAtMs >= 0))
+      && (!('clickedAtMs' in data) || (data.clickedAtMs is int && data.clickedAtMs >= 0))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidDropNotificationCreate(dropId, creatorId) {
+      let dropPath = /databases/$(database)/documents/drops/$(dropId);
+      let prevDrop = get(dropPath).data;
+      let nextDrop = getAfter(dropPath).data;
+      return exists(dropPath)
+        && prevDrop.creatorId == creatorId
+        && prevDrop.creatorId != request.auth.uid
+        && nextDrop.notifyCount == prevDrop.notifyCount + 1;
+    }
+
+    function isValidCreatorFollow(data, followId) {
+      return data.keys().hasAll(['creatorId', 'userId', 'createdAt'])
+      && data.keys().hasOnly(['creatorId', 'userId', 'lastSeenAtMs', 'createdAt'])
+      && isValidId(data.creatorId)
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && followId == (data.creatorId + '_' + request.auth.uid)
+      && (!('lastSeenAtMs' in data) || (data.lastSeenAtMs is int && data.lastSeenAtMs >= 0))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidPoll(data) {
+      return data.keys().hasAll([
+        'creatorId', 'creatorUsername', 'creatorDisplayName', 'creatorAvatarUrl',
+        'question', 'options', 'voteCounts', 'totalVotes', 'status',
+        'closesAtMs', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'creatorId', 'creatorUsername', 'creatorDisplayName', 'creatorAvatarUrl',
+        'question', 'options', 'voteCounts', 'totalVotes', 'status',
+        'closesAtMs', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.creatorId)
+      && isValidUsername(data.creatorUsername)
+      && data.creatorDisplayName is string && data.creatorDisplayName.size() >= 1 && data.creatorDisplayName.size() <= 60
+      && data.creatorAvatarUrl is string && data.creatorAvatarUrl.size() <= 500
+      && data.question is string && data.question.size() >= 3 && data.question.size() <= 160
+      && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
+      && data.options[0] is map
+      && data.options[0].keys().hasAll(['id', 'label'])
+      && data.options[0].keys().hasOnly(['id', 'label'])
+      && isValidId(data.options[0].id)
+      && data.options[0].label is string && data.options[0].label.size() >= 1 && data.options[0].label.size() <= 80
+      && data.voteCounts is map && data.voteCounts.size() >= 2 && data.voteCounts.size() <= 6
+      && data.totalVotes is int && data.totalVotes >= 0
+      && data.status is string && data.status in ['open', 'closed']
+      && data.closesAtMs is int && data.closesAtMs > 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPollVote(data, voteId) {
+      return data.keys().hasAll(['pollId', 'userId', 'optionId', 'createdAt'])
+      && data.keys().hasOnly(['pollId', 'userId', 'optionId', 'createdAt'])
+      && isValidId(data.pollId)
+      && isValidId(data.userId)
+      && isValidId(data.optionId)
+      && data.userId == request.auth.uid
+      && voteId == (data.pollId + '_' + request.auth.uid)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidPollInitialVoteOnPoll(pollId) {
+      let votePath = /databases/$(database)/documents/pollVotes/$(pollId + '_' + request.auth.uid);
+      let nextOptionId = getAfter(votePath).data.optionId;
+      return existing().status == 'open'
+        && existing().creatorId != request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['voteCounts', 'totalVotes', 'updatedAt'])
+        && incoming().totalVotes == existing().totalVotes + 1
+        && incoming().voteCounts.size() == existing().voteCounts.size()
+        && !exists(votePath)
+        && existsAfter(votePath)
+        && (nextOptionId in existing().voteCounts)
+        && incoming().voteCounts.diff(existing().voteCounts).affectedKeys().hasOnly([nextOptionId])
+        && incoming().voteCounts[nextOptionId] == existing().voteCounts[nextOptionId] + 1;
+    }
+
+    function isValidPollVoteSwitchOnPoll(pollId) {
+      let votePath = /databases/$(database)/documents/pollVotes/$(pollId + '_' + request.auth.uid);
+      let prevOptionId = get(votePath).data.optionId;
+      let nextOptionId = getAfter(votePath).data.optionId;
+      return existing().status == 'open'
+        && existing().creatorId != request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['voteCounts', 'updatedAt'])
+        && incoming().voteCounts.size() == existing().voteCounts.size()
+        && exists(votePath)
+        && existsAfter(votePath)
+        && prevOptionId != nextOptionId
+        && (prevOptionId in existing().voteCounts)
+        && (nextOptionId in existing().voteCounts)
+        && incoming().voteCounts.diff(existing().voteCounts).affectedKeys().hasOnly([prevOptionId, nextOptionId])
+        && incoming().voteCounts[prevOptionId] == existing().voteCounts[prevOptionId] - 1
+        && incoming().voteCounts[prevOptionId] >= 0
+        && incoming().voteCounts[nextOptionId] == existing().voteCounts[nextOptionId] + 1;
+    }
+
+    function isValidPollVoteRemoveOnPoll(pollId) {
+      let votePath = /databases/$(database)/documents/pollVotes/$(pollId + '_' + request.auth.uid);
+      let prevOptionId = get(votePath).data.optionId;
+      return existing().status == 'open'
+        && existing().creatorId != request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['voteCounts', 'totalVotes', 'updatedAt'])
+        && incoming().totalVotes == existing().totalVotes - 1
+        && incoming().totalVotes >= 0
+        && incoming().voteCounts.size() == existing().voteCounts.size()
+        && exists(votePath)
+        && !existsAfter(votePath)
+        && (prevOptionId in existing().voteCounts)
+        && incoming().voteCounts.diff(existing().voteCounts).affectedKeys().hasOnly([prevOptionId])
+        && incoming().voteCounts[prevOptionId] == existing().voteCounts[prevOptionId] - 1
+        && incoming().voteCounts[prevOptionId] >= 0;
+    }
+
+    function isValidPollVoteDocCreate(pollId, optionId) {
+      let pollPath = /databases/$(database)/documents/polls/$(pollId);
+      let prevPoll = get(pollPath).data;
+      let nextPoll = getAfter(pollPath).data;
+      return exists(pollPath)
+        && prevPoll.status == 'open'
+        && prevPoll.creatorId != request.auth.uid
+        && (optionId in prevPoll.voteCounts)
+        && nextPoll.totalVotes == prevPoll.totalVotes + 1;
+    }
+
+    function isValidPollVoteDocUpdate(pollId, prevOptionId, nextOptionId) {
+      let pollPath = /databases/$(database)/documents/polls/$(pollId);
+      let prevPoll = get(pollPath).data;
+      let nextPoll = getAfter(pollPath).data;
+      return exists(pollPath)
+        && prevPoll.status == 'open'
+        && prevPoll.creatorId != request.auth.uid
+        && (prevOptionId in prevPoll.voteCounts)
+        && (nextOptionId in prevPoll.voteCounts)
+        && nextPoll.totalVotes == prevPoll.totalVotes
+        && nextPoll.voteCounts[prevOptionId] == prevPoll.voteCounts[prevOptionId] - 1
+        && nextPoll.voteCounts[nextOptionId] == prevPoll.voteCounts[nextOptionId] + 1;
+    }
+
+    function isValidUserPreference(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'recentSearches', 'preferredPlatforms', 'preferredCategories',
+        'browserPushEnabled', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'recentSearches', 'preferredPlatforms', 'preferredCategories',
+        'browserPushEnabled', 'remindersLastSeenAtMs', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == userId
+      && data.uid == request.auth.uid
+      && data.recentSearches is list && data.recentSearches.size() <= 20
+      && (data.recentSearches.size() == 0 || (data.recentSearches[0] is string && data.recentSearches[0].size() <= 80))
+      && data.preferredPlatforms is list && data.preferredPlatforms.size() <= 19
+      && (data.preferredPlatforms.size() == 0 || isAllowedPlatform(data.preferredPlatforms[0]))
+      && data.preferredCategories is list && data.preferredCategories.size() <= 12
+      && (data.preferredCategories.size() == 0 || (data.preferredCategories[0] is string && data.preferredCategories[0].size() <= 40))
+      && data.browserPushEnabled is bool
+      && (!('remindersLastSeenAtMs' in data) || (data.remindersLastSeenAtMs is int && data.remindersLastSeenAtMs >= 0))
+      && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Connection Health Check
+    // ---------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Public Creator Profiles (Zero PII)
+    // ---------------------------------------------------------
+    match /creators/{creatorId} {
+      allow get: if isValidId(creatorId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(creatorId)
+        && isValidCreator(incoming(), creatorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(creatorId)
+        && isValidCreator(incoming(), creatorId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() || (
+            existing().uid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'displayName', 'bio', 'avatarUrl',
+              'platforms', 'platformIds', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(creatorId)
+        && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Unique Username Index
+    // ---------------------------------------------------------
+    match /usernames/{username} {
+      allow get: if isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidUsername(username)
+        && isValidUsernameReservation(incoming(), username)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidUsername(username)
+        && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Drops (Public Read for Pre-Signup Discovery)
+    // ---------------------------------------------------------
+    match /drops/{dropId} {
+      allow get: if isValidId(dropId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(dropId)
+        && isValidDrop(incoming())
+        && (incoming().creatorId == request.auth.uid || isAdmin())
+        && ((incoming().hypeCount == 0 && incoming().notifyCount == 0) || isAdmin())
+        && (!('rescheduled' in incoming()) || incoming().rescheduled == false || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/creators/$(incoming().creatorId))
+        && (incoming().platformId in get(/databases/$(database)/documents/creators/$(incoming().creatorId)).data.platformIds);
+
+      allow update: if isVerifiedUser()
+        && isValidId(dropId)
+        && isValidDrop(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().creatorId == existing().creatorId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Tier 1: Creator editing drop details (only before drop goes out)
+            existing().creatorId == request.auth.uid
+            && existing().scheduledAtMs > request.time.toMillis()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'platformId', 'contentType',
+              'category', 'scheduledAtMs', 'rescheduled', 'expectedDurationMinutes', 'directUrl', 'updatedAt'
+            ])
+            && (incoming().platformId in get(/databases/$(database)/documents/creators/$(existing().creatorId)).data.platformIds)
+          )
+          || (
+            // Tier 2a: Fan Hype Add (Atomic with dropHypes, only before release)
+            incoming().diff(existing()).affectedKeys().hasOnly(['hypeCount', 'updatedAt'])
+            && existing().scheduledAtMs > request.time.toMillis()
+            && incoming().hypeCount == existing().hypeCount + 1
+            && !exists(/databases/$(database)/documents/dropHypes/$(dropId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/dropHypes/$(dropId + '_' + request.auth.uid))
+          )
+          || (
+            // Tier 2b: Fan Hype Remove (Atomic with dropHypes, only before release)
+            incoming().diff(existing()).affectedKeys().hasOnly(['hypeCount', 'updatedAt'])
+            && existing().scheduledAtMs > request.time.toMillis()
+            && incoming().hypeCount == existing().hypeCount - 1
+            && exists(/databases/$(database)/documents/dropHypes/$(dropId + '_' + request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/dropHypes/$(dropId + '_' + request.auth.uid))
+          )
+          || (
+            // Tier 2c: Fan Notify Subscribe (Atomic with dropNotifications, excludes drop creator)
+            existing().creatorId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['notifyCount', 'updatedAt'])
+            && incoming().notifyCount == existing().notifyCount + 1
+            && !exists(/databases/$(database)/documents/dropNotifications/$(dropId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/dropNotifications/$(dropId + '_' + request.auth.uid))
+          )
+          || (
+            // Tier 2d: Fan Notify Unsubscribe (Atomic with dropNotifications)
+            incoming().diff(existing()).affectedKeys().hasOnly(['notifyCount', 'updatedAt'])
+            && incoming().notifyCount == existing().notifyCount - 1
+            && exists(/databases/$(database)/documents/dropNotifications/$(dropId + '_' + request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/dropNotifications/$(dropId + '_' + request.auth.uid))
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(dropId)
+        && (
+          existing().creatorId == request.auth.uid
+          || isAdmin()
+          || isEndedLivestream(existing())
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Drop Hypes (Owner-only Read, Atomic with Drop)
+    // ---------------------------------------------------------
+    match /dropHypes/{hypeId} {
+      allow get: if isSignedIn() && isValidId(hypeId) && (
+        (resource == null && isOwnedCompositeId(hypeId))
+        || (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(hypeId)
+        && isValidDropHype(incoming(), hypeId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/drops/$(incoming().dropId))
+        && getAfter(/databases/$(database)/documents/drops/$(incoming().dropId)).data.hypeCount
+           == get(/databases/$(database)/documents/drops/$(incoming().dropId)).data.hypeCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(hypeId)
+        && existing().userId == request.auth.uid
+        && (
+          !exists(/databases/$(database)/documents/drops/$(existing().dropId))
+          || !existsAfter(/databases/$(database)/documents/drops/$(existing().dropId))
+          || get(/databases/$(database)/documents/drops/$(existing().dropId)).data.scheduledAtMs <= request.time.toMillis()
+          || get(/databases/$(database)/documents/drops/$(existing().dropId)).data.hypeCount <= 0
+          || getAfter(/databases/$(database)/documents/drops/$(existing().dropId)).data.hypeCount
+             == get(/databases/$(database)/documents/drops/$(existing().dropId)).data.hypeCount - 1
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Drop Notifications (Owner-only Read, Atomic with Drop)
+    // ---------------------------------------------------------
+    match /dropNotifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        (resource == null && isOwnedCompositeId(notifId))
+        || (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(notifId)
+        && isValidDropNotification(incoming(), notifId)
+        && incoming().creatorId != request.auth.uid
+        && incoming().createdAt == request.time
+        && (!('preNotifiedAtMs' in incoming()) || incoming().preNotifiedAtMs == 0)
+        && (!('notifiedAtMs' in incoming()) || incoming().notifiedAtMs == 0)
+        && (!('clickedAtMs' in incoming()) || incoming().clickedAtMs == 0)
+        && isValidDropNotificationCreate(incoming().dropId, incoming().creatorId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(notifId)
+        && isValidDropNotification(incoming(), notifId)
+        && existing().userId == request.auth.uid
+        && incoming().dropId == existing().dropId
+        && incoming().userId == existing().userId
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['preNotifiedAtMs', 'notifiedAtMs', 'clickedAtMs'])
+        && (!('preNotifiedAtMs' in existing()) || existing().preNotifiedAtMs == 0 || incoming().preNotifiedAtMs == existing().preNotifiedAtMs)
+        && (!('notifiedAtMs' in existing()) || existing().notifiedAtMs == 0 || incoming().notifiedAtMs == existing().notifiedAtMs)
+        && (!('clickedAtMs' in existing()) || existing().clickedAtMs == 0 || incoming().clickedAtMs == existing().clickedAtMs);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(notifId)
+        && existing().userId == request.auth.uid
+        && (
+          !exists(/databases/$(database)/documents/drops/$(existing().dropId))
+          || !existsAfter(/databases/$(database)/documents/drops/$(existing().dropId))
+          || get(/databases/$(database)/documents/drops/$(existing().dropId)).data.notifyCount <= 0
+          || getAfter(/databases/$(database)/documents/drops/$(existing().dropId)).data.notifyCount
+             == get(/databases/$(database)/documents/drops/$(existing().dropId)).data.notifyCount - 1
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Creator Follows (Owner-only Read & Write)
+    // ---------------------------------------------------------
+    match /creatorFollows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId) && (
+        (resource == null && isOwnedCompositeId(followId))
+        || (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(followId)
+        && isValidCreatorFollow(incoming(), followId)
+        && incoming().creatorId != request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/creators/$(incoming().creatorId));
+
+      allow update: if isVerifiedUser()
+        && isValidId(followId)
+        && isValidCreatorFollow(incoming(), followId)
+        && existing().userId == request.auth.uid
+        && incoming().creatorId == existing().creatorId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAtMs']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(followId)
+        && existing().userId == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Fan Polls (Public Read, Terminal Status Locking)
+    // ---------------------------------------------------------
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(pollId)
+        && isValidPoll(incoming())
+        && (incoming().creatorId == request.auth.uid || isAdmin())
+        && (incoming().totalVotes == 0 || isAdmin())
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/creators/$(incoming().creatorId));
+
+      allow update: if isVerifiedUser()
+        && isValidId(pollId)
+        && isValidPoll(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().creatorId == existing().creatorId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Tier 1: Creator closing an open poll (Terminal lock prevents reopening)
+            existing().creatorId == request.auth.uid
+            && existing().status == 'open'
+            && incoming().status == 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || isValidPollInitialVoteOnPoll(pollId)
+          || isValidPollVoteSwitchOnPoll(pollId)
+          || isValidPollVoteRemoveOnPoll(pollId)
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(pollId)
+        && (existing().creatorId == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Poll Votes (Owner-only Read, Atomic with Poll)
+    // ---------------------------------------------------------
+    match /pollVotes/{voteId} {
+      allow get: if isSignedIn() && isValidId(voteId) && (
+        (resource == null && isOwnedCompositeId(voteId))
+        || (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(voteId)
+        && isValidPollVote(incoming(), voteId)
+        && incoming().createdAt == request.time
+        && isValidPollVoteDocCreate(incoming().pollId, incoming().optionId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(voteId)
+        && isValidPollVote(incoming(), voteId)
+        && existing().userId == request.auth.uid
+        && incoming().pollId == existing().pollId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['optionId'])
+        && incoming().optionId != existing().optionId
+        && isValidPollVoteDocUpdate(existing().pollId, existing().optionId, incoming().optionId);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(voteId)
+        && existing().userId == request.auth.uid
+        && (
+          !exists(/databases/$(database)/documents/polls/$(existing().pollId))
+          || !existsAfter(/databases/$(database)/documents/polls/$(existing().pollId))
+          || get(/databases/$(database)/documents/polls/$(existing().pollId)).data.status == 'closed'
+          || get(/databases/$(database)/documents/polls/$(existing().pollId)).data.totalVotes <= 0
+          || !(existing().optionId in get(/databases/$(database)/documents/polls/$(existing().pollId)).data.voteCounts)
+          || get(/databases/$(database)/documents/polls/$(existing().pollId)).data.voteCounts[existing().optionId] <= 0
+          || (
+            getAfter(/databases/$(database)/documents/polls/$(existing().pollId)).data.totalVotes
+              == get(/databases/$(database)/documents/polls/$(existing().pollId)).data.totalVotes - 1
+            && getAfter(/databases/$(database)/documents/polls/$(existing().pollId)).data.voteCounts[existing().optionId]
+              == get(/databases/$(database)/documents/polls/$(existing().pollId)).data.voteCounts[existing().optionId] - 1
+          )
+        );
+    }
+
+    // ---------------------------------------------------------
+    // User Preferences & Search Interests (Strictly Owner-Only)
+    // ---------------------------------------------------------
+    match /userPreferences/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserPreference(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserPreference(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'recentSearches', 'preferredPlatforms', 'preferredCategories',
+          'browserPushEnabled', 'remindersLastSeenAtMs', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid;
+    }
+  }
+}
